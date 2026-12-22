@@ -1,0 +1,49 @@
+trigger:
+  - main
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  imageRepository: multicloud-demo
+  registryLoginServer: myacr.azurecr.io
+  tag: $(Build.BuildId)
+
+stages:
+  - stage: TestAndBuild
+    jobs:
+      - job: TestAndPush
+        steps:
+          - script: python3 -m unittest discover -s tests -v
+            displayName: Run tests
+          - task: Docker@2
+            displayName: Build and push to ACR
+            inputs:
+              containerRegistry: acr-service-connection
+              repository: $(imageRepository)
+              command: buildAndPush
+              Dockerfile: $(Build.SourcesDirectory)/Dockerfile
+              buildContext: $(Build.SourcesDirectory)
+              tags: |
+                $(tag)
+
+  - stage: Deploy
+    dependsOn: TestAndBuild
+    condition: succeeded()
+    jobs:
+      - job: AKS
+        steps:
+          - checkout: self
+          - task: KubernetesManifest@1
+            displayName: Deploy to AKS
+            inputs:
+              action: deploy
+              connectionType: azureResourceManager
+              azureSubscriptionConnection: azure-service-connection
+              azureResourceGroup: my-resource-group
+              kubernetesCluster: my-aks-cluster
+              namespace: default
+              manifests: |
+                $(Build.SourcesDirectory)/k8s/deployment.yaml
+              containers: |
+                $(registryLoginServer)/$(imageRepository):$(tag)
